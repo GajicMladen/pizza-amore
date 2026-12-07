@@ -2,8 +2,7 @@
 //  - `fetch` for kitchen navigations (/kuhinja…): network first, offline → the precached kuhinja.html. Workbox's navigateFallback
 //    (index.html, the customer shell) is denylisted for these paths, because kuhinja.html carries the kitchen manifest iOS needs.
 //  - `push`: a Web Push message from the Cloud Function `kitchenPush` (data-only payload { title, body, tag, url }) → show it,
-//    unless a kitchen tab is on screen (that tab rings and shows its own notification; a focused window also exempts us
-//    from Chrome's "site updated in the background" placeholder). The tag per order collapses duplicates.
+//    always (Safari allows no silent push, see the handler). The tag per order collapses it with the open kitchen tab's own.
 //  - `notificationclick`: focus the open kitchen tab, or open one.
 const kitchenUrl = () => self.registration.scope + 'kuhinja'
 
@@ -28,20 +27,21 @@ self.addEventListener('push', (event) => {
   const d = payload.data || payload.notification || payload
   const title = d.title || 'Nova narudžbina'
   const url = d.url && d.url.startsWith(self.registration.scope) ? d.url : kitchenUrl()
+  // ALWAYS show it, at once. Until 2026-12-07 the push was skipped while a kitchen tab was "visible" — but Safari / iOS
+  // allows no silent push: every push that shows nothing counts against a quota, and once it is used up WebKit drops the
+  // device's subscription without a word (FCM and Apple keep answering "sent", the phone shows nothing). That is how
+  // Amore's phones lost pushes while the function logged "push to 2/2 device(s)" for every order. An open kitchen tab
+  // shows its own notification with the same tag (`order-<id>`, src/lib/alerts.ts), so the two collapse into one.
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      const onScreen = list.some((c) => c.url.includes('/kuhinja') && c.visibilityState === 'visible')
-      if (onScreen) return undefined
-      return self.registration.showNotification(title, {
-        body: d.body || '',
-        tag: d.tag || 'kitchen-order',
-        renotify: true,
-        requireInteraction: true,
-        icon: self.registration.scope + 'icon-512.png',
-        badge: self.registration.scope + 'icon-512.png',
-        vibrate: [300, 120, 300, 120, 600],
-        data: { url },
-      })
+    self.registration.showNotification(title, {
+      body: d.body || '',
+      tag: d.tag || 'kitchen-order',
+      renotify: true,
+      requireInteraction: true,
+      icon: self.registration.scope + 'icon-512.png',
+      badge: self.registration.scope + 'icon-512.png',
+      vibrate: [300, 120, 300, 120, 600],
+      data: { url },
     }),
   )
 })
